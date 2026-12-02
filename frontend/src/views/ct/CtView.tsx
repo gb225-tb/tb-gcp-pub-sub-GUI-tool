@@ -657,6 +657,35 @@ export function CtView() {
                       <AccordionDetails>
                         <Stack spacing={1.5}>
                           <SectionHeader label="Variant · tb-variant-sku-type" count={1} color="#7b5bff" />
+                          <FieldGrid
+                            fields={[
+                              ["variantId (key)", v.variantId ?? undefined],
+                              ["name", v.name ?? undefined],
+                              ["version", String(v.version)],
+                              ["id", v.id ?? undefined],
+                              ["description", v.description ?? undefined],
+                            ]}
+                          />
+                          {(v.categories?.length ?? 0) > 0 && (
+                            <>
+                              <Divider textAlign="left">
+                                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                                  categories ({v.categories?.length})
+                                </Typography>
+                              </Divider>
+                              <CategoryChips ids={v.categories ?? []} lookup={result.categoriesById} />
+                            </>
+                          )}
+                          {Object.keys(v.attributes || {}).length > 0 && (
+                            <>
+                              <Divider textAlign="left">
+                                <Typography variant="caption" sx={{ fontWeight: 700 }}>
+                                  attributes
+                                </Typography>
+                              </Divider>
+                              <AttrGrid attributes={v.attributes ?? {}} />
+                            </>
+                          )}
                           <JsonBlock label={`Variant document · ${vId}`} obj={v.raw} />
 
                           <Divider />

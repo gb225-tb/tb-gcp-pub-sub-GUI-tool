@@ -77,6 +77,9 @@ public class CtExplorerService {
                 published
                 staged {
                   nameAllLocales { locale value }
+                  descriptionAllLocales { locale value }
+                  categories { id }
+                  masterVariant { sku attributesRaw { name value } images { url } }
                   allVariants {
                     sku
                     attributesRaw { name value }
@@ -415,6 +418,7 @@ public class CtExplorerService {
         if (variantResults.isArray()) {
             for (JsonNode vp : variantResults) {
                 JsonNode vStaged = vp.path("masterData").path("staged");
+                JsonNode vMasterVariant = vStaged.path("masterVariant");
                 List<Map<String, Object>> skus = new ArrayList<>();
                 for (JsonNode variant : vStaged.path("allVariants")) {
                     collectCategoryRefIds(variant.path("attributesRaw"), categoryIds);
@@ -429,12 +433,22 @@ public class CtExplorerService {
                 skus.sort((a, b) -> String.valueOf(a.get("sku")).compareTo(String.valueOf(b.get("sku"))));
                 skuCount += skus.size();
 
+                // The variant product's own (product-level) categories + attributes live on its
+                // masterVariant — surface them so type-2 shows the same full detail as the product.
+                List<String> variantCategories = idList(vStaged.path("categories"));
+                categoryIds.addAll(variantCategories);
+                collectCategoryRefIds(vMasterVariant.path("attributesRaw"), categoryIds);
+
                 Map<String, Object> variant = new LinkedHashMap<>();
                 variant.put("id", text(vp, "id"));
                 variant.put("variantId", text(vp, "key"));
                 variant.put("version", vp.path("version").asLong());
                 variant.put("published", vp.path("masterData").path("published").asBoolean(false));
                 variant.put("name", localeValue(vStaged.path("nameAllLocales")));
+                variant.put("description", localeValue(vStaged.path("descriptionAllLocales")));
+                variant.put("categories", variantCategories);
+                variant.put("images", imageUrls(vMasterVariant.path("images")));
+                variant.put("attributes", attributes(vMasterVariant.path("attributesRaw")));
                 variant.put("skus", skus);
                 variant.put("raw", toPlain(vp));
                 variants.add(variant);

@@ -238,6 +238,10 @@ export interface CtVariant {
   version: number;
   published: boolean;
   name: string | null;
+  description?: string | null;
+  categories?: string[];
+  images?: string[];
+  attributes?: Record<string, unknown>;
   skus: CtSku[];
   raw: CtDoc;
 }
@@ -300,6 +304,8 @@ export interface CtCleanupResult {
   deleted: boolean;
   note?: string;
   error?: string;
+  detachedSelections?: number;
+  selectionDetachErrors?: string[];
 }
 
 export interface CtCleanupDeleteResponse {

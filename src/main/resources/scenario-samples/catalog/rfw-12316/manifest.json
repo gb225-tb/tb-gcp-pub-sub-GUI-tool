@@ -10,9 +10,9 @@
   "pollSeconds": 10,
   "confirmAbsentSeconds": 20,
   "cleanup": {
-    "products": ["TMW_R1A", "TMW_R2A", "TMW_R2B", "TMW_R3A", "TMW_R3B", "TMW_R4A", "KNG_R5A"],
-    "variants": ["TMW_R1A_15", "TMW_R2A_15", "TMW_R2B_15", "TMW_R3A_15", "TMW_R3B_15", "TMW_R4A_15", "KNG_R5A_15"],
-    "skus": ["TMWR1A0A15", "TMWR1A0B15", "TMWR2A0A15", "TMWR2B0A15", "TMWR3A0A15", "TMWR3B0A15", "TMWR3B0B15", "TMWR4A0A15", "KNGR5A0A15", "TMWR6A0A15"]
+    "products": ["TMW_R1A", "TMW_R2A", "TMW_R2B", "TMW_R3A", "TMW_R3B", "TMW_R4A", "JAB_R5A"],
+    "variants": ["TMW_R1A_15", "TMW_R2A_15", "TMW_R2B_15", "TMW_R3A_15", "TMW_R3B_15", "TMW_R4A_15", "JAB_R5A_15"],
+    "skus": ["TMWR1A0A15", "TMWR1A0B15", "TMWR2A0A15", "TMWR2B0A15", "TMWR3A0A15", "TMWR3B0A15", "TMWR3B0B15", "TMWR4A0A15", "JABR5A0A15", "TMWR6A0A15"]
   },
   "stages": [
     {
@@ -324,36 +324,36 @@
       ],
       "products": [
         {
-          "productId": "KNG_R5A",
-          "variantId": "KNG_R5A_15",
-          "banner": "KNG",
+          "productId": "JAB_R5A",
+          "variantId": "JAB_R5A_15",
+          "banner": "JAB",
           "configStatus": "active",
           "enrichmentStatus": "pending",
           "publishedAt": false,
           "runtime": "absent",
           "skus": [
-            {"id": "KNGR5A0A15", "configStatus": "active", "merged": false, "runtime": "absent"}
+            {"id": "JABR5A0A15", "configStatus": "active", "merged": false, "runtime": "absent"}
           ]
         }
       ]
     },
     {
       "id": "5.2",
-      "title": "KNG complete enrichment promotes runtime with banner KNG",
+      "title": "JAB complete enrichment promotes runtime with banner JAB",
       "publish": [
         {"topic": "enriched", "file": "s5/complete.enriched.json"}
       ],
       "products": [
         {
-          "productId": "KNG_R5A",
-          "variantId": "KNG_R5A_15",
-          "banner": "KNG",
+          "productId": "JAB_R5A",
+          "variantId": "JAB_R5A_15",
+          "banner": "JAB",
           "configStatus": "active",
           "enrichmentStatus": "complete",
           "publishedAt": true,
           "runtime": "active",
           "skus": [
-            {"id": "KNGR5A0A15", "configStatus": "active", "merged": false, "runtime": "absent"}
+            {"id": "JABR5A0A15", "configStatus": "active", "merged": false, "runtime": "absent"}
           ]
         }
       ]

@@ -146,14 +146,14 @@ def main():
         "TMW_R4A_15_REVISE_MAIN.jpg",
     )
 
-    universe("s5/sku.universe.json", "kng", "KNGR5A0A15", "KNG_R5A", "R5A", "440", "44")
+    universe("s5/sku.universe.json", "jab", "JABR5A0A15", "JAB_R5A", "R5A", "440", "44")
     enriched(
         "s5/complete.enriched.json",
-        "KNG_R5A_15",
-        "KNG",
+        "JAB_R5A_15",
+        "JAB",
         "Catalog Utility complete jacket",
         "Both mandatory enrichment fields are present for R5A.",
-        "KNG_R5A_15_MAIN.jpg",
+        "JAB_R5A_15_MAIN.jpg",
     )
 
     universe("s6/missing-banner.universe.json", "", "TMWR6A0A15", "TMW_R6A", "R6A", "440", "44")

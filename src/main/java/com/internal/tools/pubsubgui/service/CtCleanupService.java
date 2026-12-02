@@ -4,9 +4,16 @@ import com.commercetools.api.client.ProjectApiRoot;
 import com.commercetools.api.models.graph_ql.GraphQLRequest;
 import com.commercetools.api.models.graph_ql.GraphQLResponse;
 import com.commercetools.api.models.product.Product;
+import com.commercetools.api.models.product.ProductResourceIdentifierBuilder;
 import com.commercetools.api.models.product.ProductSetAttributeInAllVariantsActionBuilder;
 import com.commercetools.api.models.product.ProductUnpublishActionBuilder;
 import com.commercetools.api.models.product.ProductUpdateBuilder;
+import com.commercetools.api.models.product_selection.AssignedProductSelection;
+import com.commercetools.api.models.product_selection.AssignedProductSelectionPagedQueryResponse;
+import com.commercetools.api.models.product_selection.ProductSelection;
+import com.commercetools.api.models.product_selection.ProductSelectionReference;
+import com.commercetools.api.models.product_selection.ProductSelectionRemoveProductActionBuilder;
+import com.commercetools.api.models.product_selection.ProductSelectionUpdateBuilder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.internal.tools.pubsubgui.config.CtProperties;
@@ -32,10 +39,12 @@ import java.util.Set;
  * SKUs + embedded prices — deleting a product removes those in one call).
  *
  * <p>Scan-first: {@link #scan} reports what exists (product + variants + sku counts) so the UI can
- * show counts and let the operator choose before {@link #delete} removes anything. A published
- * product is unpublished before deletion (CT forbids deleting a published product); reference
- * integrity is respected by deleting the master first (which clears its {@code colorVariants}
- * references) or, when the master is kept, by first removing the deleted ids from that reference set.
+ * show counts and let the operator choose before {@link #delete} removes anything. Before a product
+ * is deleted it is detached from every Product Selection it belongs to (CT forbids deleting a product
+ * still assigned to a selection) and, if published, unpublished (CT forbids deleting a published
+ * product); reference integrity is respected by deleting the master first (which clears its
+ * {@code colorVariants} references) or, when the master is kept, by first removing the deleted ids
+ * from that reference set.
  */
 @Service
 public class CtCleanupService {
@@ -178,12 +187,25 @@ public class CtCleanupService {
         List<Map<String, Object>> results = new ArrayList<>();
 
         if (request.deleteProduct()) {
-            // Deleting the master first removes its colorVariants references, so the selected child
-            // variant products become freely deletable.
-            results.add(deleteProduct(apiRoot, "product", masterId, masterKey));
+            // The master references its variant products (colorVariants) and each variant references
+            // the master back (parentProductReference) — a cycle CT will not delete through: while
+            // both exist, neither can go. Break it by unpublishing the master and stripping the
+            // to-be-deleted ids from its colorVariants (so the variants are no longer referenced),
+            // then delete the variants FIRST and the now-unreferenced master LAST. Deleting the
+            // variants also clears their parentProductReference, so nothing points at the master.
+            Set<String> remaining = new LinkedHashSet<>(allColorVariantIds);
+            remaining.removeAll(variantIds);
+            try {
+                unpublishIfPublished(apiRoot, masterId);
+                setColorVariants(apiRoot, masterId, remaining);
+            } catch (Exception e) {
+                log.warn("ct cleanup | env={} | failed to clear master colorVariants before delete | {}",
+                        request.env(), rootMessage(e));
+            }
             for (String vid : variantIds) {
                 results.add(deleteProduct(apiRoot, "variant", vid, vid));
             }
+            results.add(deleteProduct(apiRoot, "product", masterId, masterKey));
         } else if (!variantIds.isEmpty()) {
             // Keep the master: strip the to-be-deleted ids from its colorVariants set first so CT does
             // not reject the child deletes with a reference-exists error.
@@ -213,13 +235,29 @@ public class CtCleanupService {
         return out;
     }
 
-    /** Unpublishes (if published) and deletes one product by id, with a 409 conflict retry loop. */
+    /**
+     * Detaches the product from every Product Selection, unpublishes it (if published) and deletes
+     * it by id, with a 409 conflict retry loop. CT rejects deleting a product that is still assigned
+     * to a Product Selection or still published, so both references are cleared first.
+     */
     private Map<String, Object> deleteProduct(ProjectApiRoot apiRoot, String type, String id, String label) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("type", type);
         result.put("id", id);
         result.put("label", label);
+        List<String> detachFailures = new ArrayList<>();
         try {
+            // Remove the product from every Product Selection it belongs to BEFORE deleting it — CT
+            // refuses to delete a product still assigned to a selection. Failures here (e.g. the CT
+            // API client lacks manage_product_selections scope) are surfaced on the result so the
+            // real cause is visible instead of the generic downstream "referenced" delete error.
+            int detached = detachFromProductSelections(apiRoot, id, detachFailures);
+            if (detached > 0) {
+                result.put("detachedSelections", detached);
+            }
+            if (!detachFailures.isEmpty()) {
+                result.put("selectionDetachErrors", detachFailures);
+            }
             int conflict = 0;
             while (true) {
                 try {
@@ -252,13 +290,116 @@ public class CtCleanupService {
             return result;
         } catch (Exception e) {
             result.put("deleted", false);
-            result.put("error", rootMessage(e));
-            log.warn("ct cleanup | delete failed | type={} id={} | {}", type, id, rootMessage(e));
+            String error = rootMessage(e);
+            if (!detachFailures.isEmpty()) {
+                // The most likely root cause of a reference-exists delete failure is that we could
+                // not remove the product from its selection(s) above.
+                error = error + " | product-selection removal failed: " + String.join("; ", detachFailures);
+            }
+            result.put("error", error);
+            log.warn("ct cleanup | delete failed | type={} id={} | {}", type, id, error);
             return result;
         }
     }
 
     // ── Low-level CT operations ────────────────────────────────────────────────────
+
+    /**
+     * Removes the product from every Product Selection it is assigned to (the catalog pipeline adds
+     * each published product to its banner selection). Returns the number of selections detached and
+     * appends a human-readable message to {@code failuresOut} for each selection that could not be
+     * removed (so the caller can surface the real cause rather than the generic delete error).
+     */
+    private int detachFromProductSelections(ProjectApiRoot apiRoot, String productId, List<String> failuresOut) {
+        AssignedProductSelectionPagedQueryResponse page;
+        try {
+            page = apiRoot.products().withId(productId).productSelections().get()
+                    .withLimit(500)
+                    .executeBlocking()
+                    .getBody();
+        } catch (NotFoundException e) {
+            return 0;
+        } catch (Exception e) {
+            // Could not even list the assignments (e.g. missing view_product_selections scope).
+            failuresOut.add("list product selections: " + rootMessage(e));
+            log.warn("ct cleanup | failed to list product selections | product={} | {}", productId, rootMessage(e));
+            return 0;
+        }
+        if (page == null || page.getResults() == null || page.getResults().isEmpty()) {
+            return 0;
+        }
+        int detached = 0;
+        for (AssignedProductSelection assigned : page.getResults()) {
+            ProductSelectionReference ref = assigned.getProductSelection();
+            String selectionId = ref == null ? null : ref.getId();
+            if (selectionId == null || selectionId.isBlank()) {
+                continue;
+            }
+            try {
+                removeProductFromSelection(apiRoot, selectionId, productId);
+                detached++;
+            } catch (Exception e) {
+                failuresOut.add("selection " + selectionId + ": " + rootMessage(e));
+                log.warn("ct cleanup | failed to detach product from selection | product={} selection={} | {}",
+                        productId, selectionId, rootMessage(e));
+            }
+        }
+        return detached;
+    }
+
+    /** Issues a {@code removeProduct} update on one Product Selection, with a 409 conflict retry loop. */
+    private void removeProductFromSelection(ProjectApiRoot apiRoot, String selectionId, String productId) {
+        int conflict = 0;
+        while (true) {
+            try {
+                ProductSelection selection = apiRoot.productSelections().withId(selectionId).get()
+                        .executeBlocking().getBody();
+                apiRoot.productSelections().withId(selectionId)
+                        .post(ProductSelectionUpdateBuilder.of()
+                                .version(selection.getVersion())
+                                .actions(ProductSelectionRemoveProductActionBuilder.of()
+                                        .product(ProductResourceIdentifierBuilder.of().id(productId).build())
+                                        .build())
+                                .build())
+                        .executeBlocking();
+                return;
+            } catch (NotFoundException e) {
+                return;
+            } catch (ConcurrentModificationException e) {
+                if (++conflict >= MAX_CONFLICT_RETRIES) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** Unpublishes a product if it is currently published, so staged-only edits/deletes aren't blocked by the published version. */
+    private void unpublishIfPublished(ProjectApiRoot apiRoot, String id) {
+        int conflict = 0;
+        while (true) {
+            try {
+                Product current = apiRoot.products().withId(id).get().executeBlocking().getBody();
+                boolean published = current.getMasterData() != null
+                        && Boolean.TRUE.equals(current.getMasterData().getPublished());
+                if (!published) {
+                    return;
+                }
+                apiRoot.products().withId(id)
+                        .post(ProductUpdateBuilder.of()
+                                .version(current.getVersion())
+                                .actions(ProductUnpublishActionBuilder.of().build())
+                                .build())
+                        .executeBlocking();
+                return;
+            } catch (NotFoundException e) {
+                return;
+            } catch (ConcurrentModificationException e) {
+                if (++conflict >= MAX_CONFLICT_RETRIES) {
+                    throw e;
+                }
+            }
+        }
+    }
 
     private void setColorVariants(ProjectApiRoot apiRoot, String masterId, Set<String> remainingIds) {
         List<Map<String, Object>> refs = new ArrayList<>();
